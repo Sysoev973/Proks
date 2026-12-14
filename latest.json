@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-07T15:46:23Z",
+  "date": "2026-12-14T21:13:16Z",
   "sha": "3427f646976ca06e6a600e8899881f1ee0b988c6",
   "ref": "main",
   "event": "schedule",
-  "run_url": "https://github.com/Sysoev973/Proks/actions/runs/47856851763",
+  "run_url": "https://github.com/Sysoev973/Proks/actions/runs/49392876425",
   "prefetch_off": {
     "label": "prefetch-false-run1",
     "proxies": 1,
@@ -12,45 +12,45 @@
     "duration_s": 120,
     "latency_ms": {
       "all": {
-        "p50": 0.8355805000000001,
-        "p95": 1.3807127999999993,
-        "p99": 1.785715189999997
+        "p50": 0.8431705,
+        "p95": 1.36423015,
+        "p99": 1.87102867
       },
       "card": {
-        "p50": 0.914999,
-        "p95": 1.458903,
-        "p99": 1.931016
+        "p50": 0.897251,
+        "p95": 1.43896375,
+        "p99": 2.01750093
       },
       "authors": {
-        "p50": 0.817275,
-        "p95": 1.197122,
-        "p99": 1.500695
+        "p50": 0.8278449999999999,
+        "p95": 1.2028046000000001,
+        "p99": 1.6657964600000021
       }
     },
     "client_hit_ratio": {
-      "card": 0.5030202041241408,
-      "authors": 0.5030202041241408
+      "card": 0.49895833333333334,
+      "authors": 0.49895833333333334
     },
     "server": {
-      "hits": 3504,
+      "hits": 3492,
       "prefetch_hits": 0,
-      "stale": 1328,
-      "misses": 4775,
+      "stale": 1302,
+      "misses": 4812,
       "bypasses": 0,
-      "upstream_client": 4775,
+      "upstream_client": 4812,
       "upstream_prefetch": 0,
-      "upstream_revalidate": 1328,
+      "upstream_revalidate": 1302,
       "prefetch_executed": 0,
-      "hit_ratio": 0.5029665868637452,
-      "stale_share": 0.13823253877381075,
-      "hit_ratio_without_stale": 0.4232395216813625,
-      "upstream_rps": 50.858333333333334,
+      "hit_ratio": 0.4990630855715178,
+      "stale_share": 0.13554028732042472,
+      "hit_ratio_without_stale": 0.42052023121387283,
+      "upstream_rps": 50.95,
       "upstream_prefetch_rps": 0,
-      "upstream_revalidate_rps": 11.066666666666666,
+      "upstream_revalidate_rps": 10.85,
       "useless_prefetch_share": null
     },
     "failed_rate": 0,
-    "requests": 9602
+    "requests": 9600
   },
   "prefetch_on": {
     "label": "prefetch-true-run1",
@@ -60,44 +60,44 @@
     "duration_s": 120,
     "latency_ms": {
       "all": {
-        "p50": 0.5628614999999999,
-        "p95": 1.48091665,
-        "p99": 1.9480727300000003
+        "p50": 0.5428535,
+        "p95": 1.4754934499999999,
+        "p99": 2.021988959999999
       },
       "card": {
-        "p50": 1.2095950000000002,
-        "p95": 1.6207748000000002,
-        "p99": 2.2335843900000008
+        "p50": 1.047211,
+        "p95": 1.601357,
+        "p99": 2.305346
       },
       "authors": {
-        "p50": 0.41988899999999996,
-        "p95": 0.7485957,
-        "p99": 1.1801475100000007
+        "p50": 0.422862,
+        "p95": 0.760826,
+        "p99": 1.17037
       }
     },
     "client_hit_ratio": {
-      "card": 0.493125,
-      "authors": 0.9858333333333333
+      "card": 0.48823161841283064,
+      "authors": 0.982295355134347
     },
     "server": {
-      "hits": 3442,
-      "prefetch_hits": 2383,
-      "stale": 1279,
-      "misses": 2502,
+      "hits": 3395,
+      "prefetch_hits": 2385,
+      "stale": 1285,
+      "misses": 2544,
       "bypasses": 0,
-      "upstream_client": 2502,
-      "upstream_prefetch": 2380,
-      "upstream_revalidate": 1279,
+      "upstream_client": 2544,
+      "upstream_prefetch": 2381,
+      "upstream_revalidate": 1285,
       "prefetch_executed": 2412,
-      "hit_ratio": 0.7395377888819488,
-      "stale_share": 0.13314595044763688,
-      "hit_ratio_without_stale": 0.6995316440494777,
-      "upstream_rps": 51.34166666666667,
-      "upstream_prefetch_rps": 19.833333333333332,
-      "upstream_revalidate_rps": 10.658333333333333,
-      "useless_prefetch_share": 0.012023217247097873
+      "hit_ratio": 0.7352482048079925,
+      "stale_share": 0.1337287959204912,
+      "hit_ratio_without_stale": 0.6943777030273907,
+      "upstream_rps": 51.75,
+      "upstream_prefetch_rps": 19.841666666666665,
+      "upstream_revalidate_rps": 10.708333333333334,
+      "useless_prefetch_share": 0.011194029850746245
     },
     "failed_rate": 0,
-    "requests": 9600
+    "requests": 9602
   }
 }
