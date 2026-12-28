@@ -249,6 +249,7 @@ export function handleSummary(data) {
       useless_prefetch_share: delta.prefetch_executed > 0 ? 1 - delta.prefetch_hits / delta.prefetch_executed : null,
     },
     failed_rate: metricValue(data, 'http_req_failed{phase:measure}', 'rate'),
+    requests: metricValue(data, 'http_reqs{phase:measure}', 'count'),
   };
 
   const l = result.latency_ms;
