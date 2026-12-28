@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"proks/internal/prefetcher"
 )
 
 var (
@@ -182,6 +184,10 @@ func (h *Handler) Prefetch(ctx context.Context, key string) (err error) {
 	}
 	if _, err := h.cache.Get(ctx, key); err == nil || h.cacheIsPolluted(key) {
 		return errPrefetchSkipped
+	}
+	// Only consider predictions that passed the existing budget and cache checks.
+	if h.observations != nil && h.observations.shadow != nil {
+		h.observations.shadow.send(prefetcher.SourceTemplate(ctx), h.observationRoute(req.URL.Path), "")
 	}
 	ctx = withUpstreamKind(ctx, upstreamKindPrefetch)
 	res, follower, err := h.fetch(ctx, req.WithContext(ctx), key, true)

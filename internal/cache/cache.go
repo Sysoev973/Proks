@@ -156,7 +156,7 @@ type InMemoryCache struct {
 // PrefetchObserver receives events under the shard lock. Implementations must
 // not call back into the cache. Zero is reserved for untracked stores.
 type PrefetchObserver interface {
-	Stored(route string, expires time.Time) uint64
+	Stored(source, route string, expires time.Time) uint64
 	Finish(id uint64, outcome string)
 }
 
@@ -296,14 +296,18 @@ func (c *InMemoryCache) lookup(key string, client bool) (Item, bool, error) {
 }
 
 func (c *InMemoryCache) Set(_ context.Context, item Item, metrics Metrics) bool {
-	return c.set(item, metrics, "")
+	return c.set(item, metrics, "", "")
 }
 
 func (c *InMemoryCache) SetPrefetched(item Item, metrics Metrics, route string) bool {
-	return c.set(item, metrics, route)
+	return c.set(item, metrics, "", route)
 }
 
-func (c *InMemoryCache) set(item Item, metrics Metrics, route string) bool {
+func (c *InMemoryCache) SetPrefetchedFrom(item Item, metrics Metrics, source, route string) bool {
+	return c.set(item, metrics, source, route)
+}
+
+func (c *InMemoryCache) set(item Item, metrics Metrics, source, route string) bool {
 	if item.Key == "" {
 		return false
 	}
@@ -365,7 +369,7 @@ func (c *InMemoryCache) set(item Item, metrics Metrics, route string) bool {
 		c.removeLocked(s, k, "evicted")
 	}
 	if route != "" && c.observer != nil {
-		s.items[item.Key].observation = c.observer.Stored(route, stored.ExpiresAt)
+		s.items[item.Key].observation = c.observer.Stored(source, route, stored.ExpiresAt)
 	}
 	return true
 }

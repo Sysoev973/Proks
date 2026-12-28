@@ -120,7 +120,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.CacheRefreshAhead != 0 || cfg.CacheRefreshMinHits != 3 || cfg.CacheRefreshRPS != 10 {
 		t.Fatalf("refresh-ahead must be off by default: %+v", cfg)
 	}
-	if cfg.PrefetchEnabled || !cfg.PrefetchMetrics || cfg.PrefetchRPS != 20 || cfg.PrefetchTimeout != time.Second {
+	if cfg.PrefetchEnabled || !cfg.PrefetchMetrics || cfg.PrefetchShadow || cfg.PrefetchRPS != 20 || cfg.PrefetchTimeout != time.Second {
 		t.Fatalf("prefetch must be off by default with a budget: %+v", cfg)
 	}
 	if cfg.LogLevel != slog.LevelInfo || cfg.RabbitConnectTimeout != time.Minute || cfg.RabbitRequired {
@@ -144,6 +144,7 @@ func TestLoadConfigParsesValues(t *testing.T) {
 		"EWMA_ALPHA":             "0.5",
 		"PREFETCH_ENABLED":       "true",
 		"PREFETCH_METRICS":       "false",
+		"PREFETCH_SHADOW":        "true",
 		"PREFETCH_TIMEOUT":       "250ms",
 		"LOG_LEVEL":              "debug",
 		"LOG_HIT_SAMPLE":         "10",
@@ -153,7 +154,7 @@ func TestLoadConfigParsesValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.UpstreamURL != "http://up:9000" || cfg.CacheCapacity != 42 || cfg.EWMAAlpha != 0.5 ||
-		!cfg.PrefetchEnabled || cfg.PrefetchMetrics || cfg.PrefetchTimeout != 250*time.Millisecond ||
+		!cfg.PrefetchEnabled || cfg.PrefetchMetrics || !cfg.PrefetchShadow || cfg.PrefetchTimeout != 250*time.Millisecond ||
 		cfg.LogLevel != slog.LevelDebug || cfg.LogHitSample != 10 ||
 		cfg.CacheTTL != time.Minute || cfg.CacheMaxTTL != 20*time.Second ||
 		cfg.CacheRefreshAhead != 0.1 || cfg.CacheRefreshMinHits != 5 || cfg.CacheRefreshRPS != 50 {

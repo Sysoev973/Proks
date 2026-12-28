@@ -97,6 +97,16 @@ func (g *localSingleflight) Do(key string, fn func() (interface{}, error)) (inte
 type job struct {
 	key    string
 	reason PrefetchReason
+	source string
+}
+
+type sourceKey struct{}
+
+// SourceTemplate belongs to the accepted job, even when later requests
+// for the same key are deduplicated before the worker runs.
+func SourceTemplate(ctx context.Context) string {
+	source, _ := ctx.Value(sourceKey{}).(string)
+	return source
 }
 
 func NewAsyncPrefetcher(workers, queueSize int, timeout time.Duration, fetch FetchFunc, logger *log.Logger) *AsyncPrefetcher {
@@ -136,6 +146,10 @@ func (p *AsyncPrefetcher) Enqueue(ctx context.Context, key string, reason Prefet
 
 // TryEnqueue returns an empty reason for an accepted job.
 func (p *AsyncPrefetcher) TryEnqueue(ctx context.Context, key string, reason PrefetchReason) string {
+	return p.TryEnqueueFrom(ctx, key, reason, "")
+}
+
+func (p *AsyncPrefetcher) TryEnqueueFrom(ctx context.Context, key string, reason PrefetchReason, source string) string {
 	if key == "" || !p.Enabled() {
 		return "skipped"
 	}
@@ -154,7 +168,7 @@ func (p *AsyncPrefetcher) TryEnqueue(ctx context.Context, key string, reason Pre
 	p.queued[key] = struct{}{}
 
 	select {
-	case p.jobs <- job{key: key, reason: reason}:
+	case p.jobs <- job{key: key, reason: reason, source: source}:
 		p.mu.Unlock()
 		atomic.AddUint64(&p.stats.enqueued, 1)
 		return ""
@@ -235,6 +249,9 @@ func (p *AsyncPrefetcher) process(j job) {
 	_, err, _ := p.sf.Do(j.key, func() (interface{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 		defer cancel()
+		if j.source != "" {
+			ctx = context.WithValue(ctx, sourceKey{}, j.source)
+		}
 		return nil, p.fetch(ctx, j.key)
 	})
 	if err == nil {
