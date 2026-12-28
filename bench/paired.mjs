@@ -62,7 +62,7 @@ export function experiment(raw, execute = executeNative, output = results, env =
   const repeats = Array.from({ length: runs }, (_, i) => ({
     id: basename(dir) + '-' + (i + 1), order: i % 2 ? [...names].reverse() : names,
   }));
-  save(join(dir, 'plan.json'), { modes: names, repeats });
+  save(join(dir, 'plan.json'), { modes: names, repeats, environment: env.BENCH_ENV?.trim() });
   const compose = ['compose', '-f', 'docker-compose.yml'];
   try {
     execute('docker', [...compose, 'build', 'proxy', 'upstream'], settings);
