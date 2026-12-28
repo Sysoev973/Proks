@@ -66,6 +66,7 @@ type Config struct {
 	EWMACutoff          float64
 
 	PrefetchEnabled bool
+	PrefetchMode    string
 	PrefetchMetrics bool
 	PrefetchShadow  bool
 	PrefetchWorkers uint64
@@ -186,6 +187,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		EWMAMinObservations:  e.uint("EWMA_MIN_OBSERVATIONS", 3),
 		EWMACutoff:           e.float("EWMA_CUTOFF", 0.6),
 		PrefetchEnabled:      e.bool("PREFETCH_ENABLED", false),
+		PrefetchMode:         e.string("PREFETCH_MODE", ""),
 		PrefetchMetrics:      e.bool("PREFETCH_METRICS", true),
 		PrefetchShadow:       e.bool("PREFETCH_SHADOW", false),
 		PrefetchWorkers:      e.uint("PREFETCH_WORKERS", 4),
@@ -197,6 +199,20 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		RabbitRequired:       e.bool("RABBITMQ_REQUIRED", false),
 		LogLevel:             e.level("LOG_LEVEL", slog.LevelInfo),
 		LogHitSample:         e.uint("LOG_HIT_SAMPLE", 1),
+	}
+	switch cfg.PrefetchMode {
+	case "":
+		cfg.PrefetchMode = "off"
+		if cfg.PrefetchEnabled {
+			cfg.PrefetchMode = "on"
+		}
+	case "off", "on", "adaptive":
+		cfg.PrefetchEnabled = cfg.PrefetchMode != "off"
+		if cfg.PrefetchMode == "adaptive" && (!cfg.PrefetchMetrics || cfg.PrefetchShadow) {
+			e.errs = append(e.errs, errors.New("PREFETCH_MODE=adaptive requires PREFETCH_METRICS=true and PREFETCH_SHADOW=false"))
+		}
+	default:
+		e.errs = append(e.errs, errors.New("PREFETCH_MODE must be off, on or adaptive"))
 	}
 	if routesFile := e.string("ROUTES_CONFIG", ""); routesFile != "" {
 		routes, err := proxy.LoadRoutes(routesFile)
@@ -268,7 +284,9 @@ func run(ctx context.Context, cfg Config) error {
 	h.SetPrefetchBudget(cfg.PrefetchRPS)
 	if cfg.PrefetchEnabled && cfg.PrefetchMetrics {
 		stopMetrics = h.EnablePrefetchMetrics()
-		if cfg.PrefetchShadow {
+		if cfg.PrefetchMode == "adaptive" {
+			h.EnableAdaptivePrefetch()
+		} else if cfg.PrefetchShadow {
 			h.EnablePrefetchShadow()
 		}
 	}

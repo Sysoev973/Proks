@@ -398,6 +398,7 @@ HIT вместе с access-логом здесь — около 7 мкс; на �
 | `ROUTES_CONFIG` | — | YAML с тегами по маршрутам, пример в `routes.example.yaml` |
 | `ADMIN_TOKEN`, `ADMIN_LISTEN_ADDR` | — | доступ к `/admin/purge` и `/internal/events/book.updated` |
 | `PREFETCH_ENABLED` | `false` | включает prefetch по цепи Маркова |
+| `PREFETCH_MODE` | пусто | явный режим `off`, `on` или экспериментальный `adaptive`. При пустом значении используется `PREFETCH_ENABLED` |
 | `PREFETCH_METRICS` | `true` | при включённой предзагрузке учитывает первое клиентское чтение сохранённой версии |
 | `PREFETCH_SHADOW` | `false` | записывает рекомендации регулятора по парам шаблонов при включённых предзагрузке и учёте A1 |
 | `PREFETCH_RPS`, `PREFETCH_TIMEOUT`, `PREFETCH_WORKERS` | `20`, `1s`, `4` | бюджет prefetch-запросов к upstream |
@@ -508,6 +509,43 @@ docker compose up -d --build --no-deps --wait proxy
 
 Для отката установите `PREFETCH_SHADOW=false` и пересоздайте прокси.
 Предзагрузка и учёт A1 сохранят свои настройки.
+
+#### Управляемая предзагрузка (A3)
+
+Если `PREFETCH_MODE` отсутствует или пуст, выбор остаётся за `PREFETCH_ENABLED`
+(по умолчанию false в бинарном файле и true в Compose). Явный режим имеет приоритет
+над корректным значением старого флага, в том числе `adaptive` включает предзагрузку
+при `PREFETCH_ENABLED=false`. Для гарантированного отключения укажите `off`.
+Неизвестный режим и некорректные булевы значения вызывают ошибку запуска.
+Режим `on` сохраняет прежний алгоритм и допускает наблюдение A2.
+
+Для `adaptive` обязательны `PREFETCH_METRICS=true` и `PREFETCH_SHADOW=false`.
+При конфликте прокси останавливается на проверке конфигурации. Без известных шаблонов
+или при недостатке данных применяется обычная политика `on`. На основе окна A2
+регулятор перед очередью пропускает только каждого двадцатого подходящего кандидата
+подавленной пары. Проверки анонимного GET, кэша, singleflight, паузы после ошибок,
+лимит RPS и число воркеров сохраняются. Проба тоже может быть отклонена.
+Когда доля пользы превышает 60% или состояние забыто, ограничение снимается.
+
+На `/metrics` счётчик `proxy_prefetch_adaptive_total{action}` показывает
+`reduce`, `probe` и `restore`. Пробы считаются до проверки бюджета.
+`proxy_prefetch_refused_total{reason}` различает `low_use`, `policy`, `cached`,
+`pollution`, `pause` и `budget`. Отказы очереди и результаты загрузки доступны
+в метриках A1. Окно и доля пользы имеют те же имена, что в A2.
+
+```powershell
+$env:PREFETCH_MODE = "adaptive"
+$env:PREFETCH_METRICS = "true"
+$env:PREFETCH_SHADOW = "false"
+docker compose up -d --build --no-deps --wait proxy
+
+# Откат на прежнюю политику on
+$env:PREFETCH_MODE = "on"
+docker compose up -d --no-deps --wait proxy
+```
+
+Для сравнения в B2 задайте `MODES=off,on,adaptive`. Прежние оболочки A/B
+явно устанавливают off и on для своих запусков. См. [результаты A3](bench/A3.md).
 
 ## Обновление горячих записей до истечения (refresh-ahead)
 

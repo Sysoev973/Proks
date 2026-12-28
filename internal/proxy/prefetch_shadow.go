@@ -81,8 +81,9 @@ func (w *shadowWindowState) recommend(now time.Time) string {
 }
 
 // One worker owns all windows. Neither cache callbacks nor the prefetch
-// executor wait for it. Metrics never feed back into prediction or admission.
+// executor wait for it. Only explicit adaptive mode publishes a gate.
 type shadowController struct {
+	gate            *adaptiveGate
 	pairs           map[templatePair]*shadowWindowState
 	events          chan shadowEvent
 	quit, done      chan struct{}
@@ -162,6 +163,9 @@ func (s *shadowController) stop() {
 
 func (s *shadowController) reset(p templatePair) {
 	delete(s.pairs, p)
+	if s.gate != nil {
+		s.gate.clear(p)
+	}
 	labels := prometheus.Labels{"from": p.from, "to": p.to}
 	s.window.DeletePartialMatch(labels)
 	s.recommendations.DeletePartialMatch(labels)
@@ -198,6 +202,9 @@ func (s *shadowController) handle(e shadowEvent) {
 		return
 	}
 	w.record(e.outcome, e.at)
+	if s.gate != nil {
+		s.gate.publish(p, w)
+	}
 	for outcome, n := range w.counts {
 		s.window.WithLabelValues(p.from, p.to, outcome).Set(float64(n))
 	}

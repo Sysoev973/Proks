@@ -66,6 +66,7 @@ type Handler struct {
 	eventStream       events.Stream
 	metrics           *observability.Metrics
 	observations      *prefetchMetrics
+	adaptive          *adaptiveGate
 	policy            CachePolicy
 	inflight          singleflight.Group
 	invalidations     *invalidationTracker
@@ -821,12 +822,28 @@ func (h *Handler) maybePrefetchForRequest(ctx context.Context, r *http.Request, 
 	}
 	prefetchReq, prefetchKey, ok := h.prefetchTemplate(r, route)
 	if !ok {
+		if h.adaptive != nil {
+			h.adaptive.policy.Inc()
+		}
 		return
 	}
 	if _, err := h.cache.Get(cacheCtx, prefetchKey); err == nil {
+		if h.adaptive != nil {
+			h.adaptive.cached.Inc()
+		}
 		return
 	}
 	if h.cacheIsPolluted(prefetchKey) {
+		if h.adaptive != nil {
+			h.adaptive.polluted.Inc()
+		}
+		return
+	}
+	var source string
+	if h.observations != nil && h.observations.shadow != nil {
+		source = h.observationRoute(current)
+	}
+	if h.adaptive != nil && !h.adaptive.allow(templatePair{source, h.observationRoute(prefetchReq.URL.Path)}, time.Now()) {
 		return
 	}
 	h.rememberPrefetchRequest(prefetchKey, prefetchReq)
@@ -836,10 +853,6 @@ func (h *Handler) maybePrefetchForRequest(ctx context.Context, r *http.Request, 
 	// actually stored the item; marking at enqueue time would label ordinary
 	// HITs as PREFETCH.
 	if pf, ok := h.prefetcher.(*prefetcher.AsyncPrefetcher); ok && h.observations != nil {
-		var source string
-		if h.observations.shadow != nil {
-			source = h.observationRoute(current)
-		}
 		if reason := pf.TryEnqueueFrom(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov, source); reason != "" {
 			h.observations.attempts.WithLabelValues(h.observationRoute(prefetchReq.URL.Path), reason).Inc()
 		}

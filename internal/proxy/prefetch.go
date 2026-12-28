@@ -180,13 +180,20 @@ func (h *Handler) Prefetch(ctx context.Context, key string) (err error) {
 		return errPrefetchUnknown
 	}
 	if !h.prefetchAllowed() {
+		if h.adaptive != nil {
+			if time.Now().UnixNano() < h.prefetchPausedUntil.Load() {
+				h.adaptive.paused.Inc()
+			} else {
+				h.adaptive.budget.Inc()
+			}
+		}
 		return errPrefetchThrottled
 	}
 	if _, err := h.cache.Get(ctx, key); err == nil || h.cacheIsPolluted(key) {
 		return errPrefetchSkipped
 	}
 	// Only consider predictions that passed the existing budget and cache checks.
-	if h.observations != nil && h.observations.shadow != nil {
+	if h.adaptive == nil && h.observations != nil && h.observations.shadow != nil {
 		h.observations.shadow.send(prefetcher.SourceTemplate(ctx), h.observationRoute(req.URL.Path), "")
 	}
 	ctx = withUpstreamKind(ctx, upstreamKindPrefetch)
