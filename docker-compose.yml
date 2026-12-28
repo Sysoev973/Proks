@@ -75,6 +75,7 @@ services:
       ADMIN_TOKEN: "${ADMIN_TOKEN:-dev-admin-token}"
       ROUTES_CONFIG: "/etc/proks/routes.yaml"
       PREFETCH_ENABLED: "${PREFETCH_ENABLED:-true}"
+      PREFETCH_METRICS: "${PREFETCH_METRICS:-true}"
       # Empty means the default: CACHE_TTL=5m, CACHE_MAX_TTL without a cap.
       CACHE_TTL: "${CACHE_TTL:-}"
       CACHE_MAX_TTL: "${CACHE_MAX_TTL:-}"

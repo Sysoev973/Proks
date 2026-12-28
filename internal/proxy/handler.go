@@ -65,6 +65,7 @@ type Handler struct {
 	prefetched        map[string]time.Time
 	eventStream       events.Stream
 	metrics           *observability.Metrics
+	observations      *prefetchMetrics
 	policy            CachePolicy
 	inflight          singleflight.Group
 	invalidations     *invalidationTracker
@@ -174,7 +175,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var staleItem *cache.Item
 	if decision.Allowed {
-		if item, fresh, err := h.cache.Lookup(ctx, key); err == nil {
+		if item, fresh, err := h.lookupClient(ctx, key); err == nil {
 			h.recordAccess(key)
 			current := routeKey(r.URL.Path)
 			h.recordTransition(r, current)
@@ -478,6 +479,19 @@ func (h *Handler) fetchAndStore(ctx context.Context, r *http.Request, key string
 	defer h.touchWindow(key)
 	var invalidated bool
 	res.stored, invalidated = h.invalidations.storeIfCurrent(token, append(slices.Clip(item.Tags), keyTag(key)), item.Version, func() bool {
+		if h.observations != nil && upstreamKindFrom(ctx) == upstreamKindPrefetch {
+			route := h.observationRoute(r.URL.Path)
+			if c, ok := h.cache.(*cache.InMemoryCache); ok {
+				return c.SetPrefetched(item, metrics, route)
+			}
+			// A store without version lifecycle events cannot prove a useful read.
+			if !h.cache.Set(ctx, item, metrics) {
+				return false
+			}
+			h.observations.stored.WithLabelValues(route).Inc()
+			h.observations.outcomes.WithLabelValues(route, "unknown").Inc()
+			return true
+		}
 		return h.cache.Set(ctx, item, metrics)
 	})
 	if invalidated {
@@ -820,7 +834,13 @@ func (h *Handler) maybePrefetchForRequest(ctx context.Context, r *http.Request, 
 	// The key is marked as prefetched only by MarkPrefetched, once the load has
 	// actually stored the item; marking at enqueue time would label ordinary
 	// HITs as PREFETCH.
-	h.prefetcher.Enqueue(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov)
+	if pf, ok := h.prefetcher.(*prefetcher.AsyncPrefetcher); ok && h.observations != nil {
+		if reason := pf.TryEnqueue(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov); reason != "" {
+			h.observations.attempts.WithLabelValues(h.observationRoute(prefetchReq.URL.Path), reason).Inc()
+		}
+	} else {
+		h.prefetcher.Enqueue(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov)
+	}
 	if h.metrics != nil {
 		h.metrics.RecordPrefetchEnqueued()
 	}

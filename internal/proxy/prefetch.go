@@ -146,8 +146,34 @@ func (h *Handler) backgroundAllowed(limiter *rateLimiter) bool {
 // It goes through the same path as a cache miss (single flight, cache
 // policy, invalidation tracking) and returns nil only when the response was
 // stored, so callers can trust a nil error as "the cache is warm".
-func (h *Handler) Prefetch(ctx context.Context, key string) error {
+func (h *Handler) Prefetch(ctx context.Context, key string) (err error) {
 	req, ok := h.takePrefetchRequest(key)
+	var follower bool
+	if h.observations != nil {
+		defer func() {
+			if err == nil && !follower {
+				return
+			}
+			route := "other"
+			if req != nil {
+				route = h.observationRoute(req.URL.Path)
+			}
+			reason := "error"
+			switch {
+			case follower:
+				reason = "collapsed"
+			case errors.Is(err, errPrefetchUnknown):
+				reason = "unknown"
+			case errors.Is(err, errPrefetchSkipped), errors.Is(err, errPrefetchThrottled):
+				reason = "skipped"
+			case errors.Is(err, errPrefetchNotStored):
+				reason = "not_stored"
+			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+				reason = "canceled"
+			}
+			h.observations.attempts.WithLabelValues(route, reason).Inc()
+		}()
+	}
 	if !ok {
 		return errPrefetchUnknown
 	}
@@ -158,7 +184,7 @@ func (h *Handler) Prefetch(ctx context.Context, key string) error {
 		return errPrefetchSkipped
 	}
 	ctx = withUpstreamKind(ctx, upstreamKindPrefetch)
-	res, _, err := h.fetch(ctx, req.WithContext(ctx), key, true)
+	res, follower, err := h.fetch(ctx, req.WithContext(ctx), key, true)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			h.pausePrefetch()

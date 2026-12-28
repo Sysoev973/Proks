@@ -340,6 +340,7 @@ func TestPrefetchServesPredictedRoute(t *testing.T) {
 	var calls atomic.Int32
 	upstream := ordersUpstream(t, &calls)
 	h, pf, c := prefetchSetup(t, upstream.URL, DefaultCachePolicy())
+	t.Cleanup(h.EnablePrefetchMetrics())
 
 	for i := 0; i < 3; i++ {
 		get(t, h, "/a", "X-Tenant", "acme")
@@ -378,6 +379,7 @@ func TestPrefetchServesPredictedRoute(t *testing.T) {
 	if got := labeledCounter(t, reg, "proxy_upstream_requests_total", "kind", "client"); got != float64(before) {
 		t.Fatalf("client upstream requests = %v, want %d", got, before)
 	}
+	checkCohort(t, h, 1, 0, map[string]int{"used": 1})
 }
 
 func labeledCounter(t *testing.T, reg *prometheus.Registry, name, label, value string) float64 {
