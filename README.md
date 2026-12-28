@@ -398,6 +398,7 @@ HIT вместе с access-логом здесь — около 7 мкс; на �
 | `ROUTES_CONFIG` | — | YAML с тегами по маршрутам, пример в `routes.example.yaml` |
 | `ADMIN_TOKEN`, `ADMIN_LISTEN_ADDR` | — | доступ к `/admin/purge` и `/internal/events/book.updated` |
 | `PREFETCH_ENABLED` | `false` | включает prefetch по цепи Маркова |
+| `PREFETCH_MODE` | пусто | явный режим `off`, `on` или экспериментальный `adaptive`. При пустом значении используется `PREFETCH_ENABLED` |
 | `PREFETCH_METRICS` | `true` | при включённой предзагрузке учитывает первое клиентское чтение сохранённой версии |
 | `PREFETCH_SHADOW` | `false` | записывает рекомендации регулятора по парам шаблонов при включённых предзагрузке и учёте A1 |
 | `PREFETCH_RPS`, `PREFETCH_TIMEOUT`, `PREFETCH_WORKERS` | `20`, `1s`, `4` | бюджет prefetch-запросов к upstream |

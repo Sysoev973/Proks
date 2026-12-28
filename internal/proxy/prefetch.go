@@ -180,6 +180,13 @@ func (h *Handler) Prefetch(ctx context.Context, key string) (err error) {
 		return errPrefetchUnknown
 	}
 	if !h.prefetchAllowed() {
+		if h.adaptive != nil {
+			if time.Now().UnixNano() < h.prefetchPausedUntil.Load() {
+				h.adaptive.paused.Inc()
+			} else {
+				h.adaptive.budget.Inc()
+			}
+		}
 		return errPrefetchThrottled
 	}
 	if _, err := h.cache.Get(ctx, key); err == nil || h.cacheIsPolluted(key) {

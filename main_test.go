@@ -23,6 +23,39 @@ func envMap(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }
 
+func TestPrefetchMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, legacy, mode, metrics, shadow, want string
+	}{
+		{"default", "", "", "", "", "off"},
+		{"legacy on", "true", "", "", "", "on"},
+		{"legacy off", "false", "", "", "", "off"},
+		{"legacy shadow", "true", "", "true", "true", "on"},
+		{"explicit off", "true", "off", "", "", "off"},
+		{"explicit on", "false", "on", "", "", "on"},
+		{"explicit adaptive", "false", "adaptive", "", "", "adaptive"},
+		{"invalid mode", "", "auto", "", "", ""},
+		{"missing observations", "", "adaptive", "false", "", ""},
+		{"shadow conflict", "", "adaptive", "", "true", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadConfig(envMap(map[string]string{
+				"PREFETCH_ENABLED": tc.legacy, "PREFETCH_MODE": tc.mode,
+				"PREFETCH_METRICS": tc.metrics, "PREFETCH_SHADOW": tc.shadow,
+			}))
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "PREFETCH_MODE") {
+					t.Fatalf("error = %v", err)
+				}
+				return
+			}
+			if err != nil || cfg.PrefetchMode != tc.want || cfg.PrefetchEnabled != (tc.want != "off") {
+				t.Fatalf("mode=%q enabled=%v err=%v", cfg.PrefetchMode, cfg.PrefetchEnabled, err)
+			}
+		})
+	}
+}
+
 func TestBookUpdatedRequiresAdminToken(t *testing.T) {
 	broker := events.NewInMemoryBroker()
 	h := requireAdminToken("secret", newInvalidationHandler(broker, events.TypeBookUpdated))

@@ -34,10 +34,10 @@ for run in $(seq 1 "$RUNS"); do
   if (( run % 2 == 1 )); then modes="false true"; else modes="true false"; fi
   for mode in $modes; do
     export PREFETCH_ENABLED="$mode"
-    docker compose -f "$root/docker-compose.yml" up -d --force-recreate --no-deps --wait proxy
-    label="prefetch-$mode-run$run"
     state=off
     if [[ "$mode" == true ]]; then state=on; fi
+    PREFETCH_MODE="$state" docker compose -f "$root/docker-compose.yml" up -d --force-recreate --no-deps --wait proxy
+    label="prefetch-$mode-run$run"
     k6 run --quiet \
       -e PROFILE="$PROFILE" -e SEED="$SEED" -e SHA="$sha" -e MODE="$state" -e DELAY_MS="$BENCH_DELAY_MS" \
       -e PROXY_URLS="$PROXY_URL" -e BOOKS="$BOOKS" -e RATE="$RATE" -e WARMUP="$WARMUP" \

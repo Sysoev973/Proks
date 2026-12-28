@@ -49,8 +49,14 @@ for ($run = 1; $run -le $Runs; $run++) {
         # turns that into errors when output is redirected, so native commands
         # run with Continue and are judged by their exit code only.
         $ErrorActionPreference = "Continue"
-        docker compose -f (Join-Path $root "docker-compose.yml") up -d --force-recreate --no-deps --wait proxy
-        $composeExit = $LASTEXITCODE
+        $previousMode = $env:PREFETCH_MODE
+        try {
+            $env:PREFETCH_MODE = $state
+            docker compose -f (Join-Path $root "docker-compose.yml") up -d --force-recreate --no-deps --wait proxy
+            $composeExit = $LASTEXITCODE
+        } finally {
+            $env:PREFETCH_MODE = $previousMode
+        }
         if ($composeExit -eq 0) {
             k6 run --quiet `
                 -e PROFILE=$($Profile.ToLowerInvariant()) -e SEED=$Seed -e SHA=$sha -e MODE=$state -e DELAY_MS=$DelayMs `
