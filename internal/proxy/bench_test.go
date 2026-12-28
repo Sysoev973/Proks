@@ -27,6 +27,14 @@ var logLevels = []struct {
 }
 
 func BenchmarkServeHTTPHit(b *testing.B) {
+	benchmarkServeHTTPHit(b, false)
+}
+
+func BenchmarkServeHTTPHitObserved(b *testing.B) {
+	benchmarkServeHTTPHit(b, true)
+}
+
+func benchmarkServeHTTPHit(b *testing.B, observed bool) {
 	for _, lv := range logLevels {
 		b.Run("log="+lv.name, func(b *testing.B) {
 			withLogLevel(b, lv.level)
@@ -37,6 +45,9 @@ func BenchmarkServeHTTPHit(b *testing.B) {
 			h, err := NewHandler(cache.NewTinyLFURuntimeCache(10_000, 0), predictor.NewMarkov(), noopPrefetcher{}, upstream.URL)
 			if err != nil {
 				b.Fatal(err)
+			}
+			if observed {
+				b.Cleanup(h.EnablePrefetchMetrics())
 			}
 			req := httptest.NewRequest(http.MethodGet, "/books/1", nil)
 			h.ServeHTTP(httptest.NewRecorder(), req)

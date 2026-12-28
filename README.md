@@ -398,6 +398,7 @@ HIT вместе с access-логом здесь — около 7 мкс; на �
 | `ROUTES_CONFIG` | — | YAML с тегами по маршрутам, пример в `routes.example.yaml` |
 | `ADMIN_TOKEN`, `ADMIN_LISTEN_ADDR` | — | доступ к `/admin/purge` и `/internal/events/book.updated` |
 | `PREFETCH_ENABLED` | `false` | включает prefetch по цепи Маркова |
+| `PREFETCH_METRICS` | `true` | при включённой предзагрузке учитывает первое клиентское чтение сохранённой версии |
 | `PREFETCH_RPS`, `PREFETCH_TIMEOUT`, `PREFETCH_WORKERS` | `20`, `1s`, `4` | бюджет prefetch-запросов к upstream |
 | `LOG_LEVEL` | `info` | `debug` добавляет строку `cache_decision` с ключом |
 | `LOG_HIT_SAMPLE` | `1` | логировать каждый N-й HIT |
@@ -429,6 +430,36 @@ curl -X POST http://localhost:8080/admin/purge -H "Authorization: Bearer dev-adm
 Если задан `ROUTES_CONFIG`, переходы дополнительно обобщаются до шаблонов маршрутов: `/books/42 → /books/42/authors` запоминается и как `/books/{id} → /books/{id}/authors`. Тогда на запрос `/books/43` прокси предзагрузит `/books/43/authors`, даже если книгу 43 ещё никто не открывал. Обобщается только переход, у которого все плейсхолдеры следующего маршрута есть у предыдущего с теми же значениями: `/books/42 → /genres/3` остаётся конкретным. Конкретный предиктор важнее: шаблонный спрашивается, только если у конкретного нет кандидата с вероятностью от 0.7. Порог, тренд и `PREFETCH_RPS` действуют на шаблонные предзагрузки так же, как на конкретные.
 
 Метрики: `proxy_prefetch_executed_total`, `proxy_prefetch_failed_total`, `proxy_cache_prefetch_hits_total` (первые попадания в предзагруженные записи, в `proxy_cache_hits_total` не входят) и `proxy_upstream_requests_total{kind="client|prefetch|revalidate"}`.
+
+#### Польза предзагрузки (A1)
+
+При `PREFETCH_ENABLED=true` и `PREFETCH_METRICS=true` каждая фактически сохранённая
+предзагрузкой версия получает отдельный номер внутри кэша. Новая запись по тому же
+ключу начинает собственную историю даже при одинаковом номере версии upstream.
+Присоединение к клиентскому запросу через singleflight не создаёт наблюдения.
+При purge во время загрузки отклонённая запись также не попадает в когорту.
+
+| Метрика | Смысл |
+|---|---|
+| `proxy_prefetch_observations_total{route}` | Число сохранённых версий |
+| `proxy_prefetch_pending{route}` | Сколько версий ещё ожидают первого чтения |
+| `proxy_prefetch_outcomes_total{route,outcome}` | Единственный итог версии — `used`, `expired`, `evicted`, `invalidated` или `unknown` |
+| `proxy_prefetch_attempts_total{route,reason}` | Отдельные события попыток — `error`, `canceled`, `skipped`, `not_stored`, `collapsed`, `queue_duplicate`, `queue_dropped`, `unknown` |
+
+Только первое чтение свежей версии клиентом даёт `used`. Проверки наличия,
+инвалидация и фоновые запросы не расходуют первое чтение. В момент окончания
+свежести непрочитанная версия получает `expired`, даже если её ещё можно выдать
+как STALE. Вытеснение по лимиту даёт `evicted`, удаление при purge — `invalidated`.
+Замена непрочитанной версии, остановка, отсутствие данных о жизненном цикле
+и превышение лимитов учёта дают `unknown`. Пределы на процесс — 4096 ожидающих
+версий и пять минут на версию. В метку route попадает только шаблон из первых
+64 правил ROUTES_CONFIG либо `other`. Значения параметров и заголовки не экспортируются.
+
+Для фиксированной когорты после завершения операций число наблюдений равно сумме
+всех исходов и ожидающих. События попыток считаются отдельно. В произвольном окне
+исход может относиться к записи, созданной до начала окна. Прежние счётчики,
+сигнал PREFETCH и обучение прогноза сохраняют прежний смысл. Для отката
+установите `PREFETCH_METRICS=false` и перезапустите прокси.
 
 ## Обновление горячих записей до истечения (refresh-ahead)
 
@@ -510,7 +541,7 @@ docker compose exec postgres psql -U library_user -d library_db -c "SELECT id, t
 - перед каждым прогоном прокси пересоздаётся, порядок режимов чередуется;
 - итог — медиана по нескольким прогонам.
 
-Меряются p50/p95/p99 отдельно для карточки и для авторов, hit ratio, RPS к upstream (все запросы по `proxy_upstream_requests_total{kind}`: клиентские, от предзагрузки и фоновые обновления) и доля бесполезных предзагрузок (загружено, но не запрошено; `proxy_cache_prefetch_hits_total` против `proxy_prefetch_executed_total`).
+Меряются p50/p95/p99 отдельно для карточки и для авторов, hit ratio, RPS к upstream (все запросы по `proxy_upstream_requests_total{kind}`: клиентские, от предзагрузки и фоновые обновления). Для совместимости k6 сохраняет прежнюю оценку `useless_prefetch_share` по `proxy_cache_prefetch_hits_total` и `proxy_prefetch_executed_total`. Она не различает ещё ожидающие и завершённые версии. Для анализа по версиям используйте метрики A1.
 
 Hit ratio — доля ответов из памяти: `(HIT + PREFETCH + STALE) / (HIT + PREFETCH + STALE + MISS + BYPASS)`. STALE входит в попадания: в окне stale-while-revalidate клиент получает запись сразу, а обновление идёт в фоне. Клиентский hit ratio в k6 считается так же, по `X-Cache-Status`. Скрипт печатает долю STALE и hit ratio по старой формуле без STALE, чтобы было видно, сколько дал учёт, а сколько настоящие изменения.
 

@@ -66,6 +66,7 @@ type Config struct {
 	EWMACutoff          float64
 
 	PrefetchEnabled bool
+	PrefetchMetrics bool
 	PrefetchWorkers uint64
 	PrefetchQueue   uint64
 	PrefetchTimeout time.Duration
@@ -184,6 +185,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		EWMAMinObservations:  e.uint("EWMA_MIN_OBSERVATIONS", 3),
 		EWMACutoff:           e.float("EWMA_CUTOFF", 0.6),
 		PrefetchEnabled:      e.bool("PREFETCH_ENABLED", false),
+		PrefetchMetrics:      e.bool("PREFETCH_METRICS", true),
 		PrefetchWorkers:      e.uint("PREFETCH_WORKERS", 4),
 		PrefetchQueue:        e.uint("PREFETCH_QUEUE", 1024),
 		PrefetchTimeout:      e.duration("PREFETCH_TIMEOUT", time.Second),
@@ -237,7 +239,13 @@ func run(ctx context.Context, cfg Config) error {
 		prefetchLoader = func(ctx context.Context, key string) error { return h.Prefetch(ctx, key) }
 	}
 	pf := prefetcher.NewAsyncPrefetcher(int(cfg.PrefetchWorkers), int(cfg.PrefetchQueue), cfg.PrefetchTimeout, prefetchLoader, log.Default())
-	defer pf.Stop()
+	var stopMetrics func()
+	defer func() {
+		pf.Stop()
+		if stopMetrics != nil {
+			stopMetrics()
+		}
+	}()
 
 	policy := proxy.DefaultCachePolicy()
 	policy.SuccessTTL = cfg.CacheTTL
@@ -256,6 +264,9 @@ func run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("build handler: %w", err)
 	}
 	h.SetPrefetchBudget(cfg.PrefetchRPS)
+	if cfg.PrefetchEnabled && cfg.PrefetchMetrics {
+		stopMetrics = h.EnablePrefetchMetrics()
+	}
 	h.SetRefreshBudget(cfg.CacheRefreshRPS)
 	pf.SetOutcomeHook(func(key string, success bool) {
 		if success {

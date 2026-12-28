@@ -116,10 +116,11 @@ func (alwaysAdmission) ShouldStore(_ Item, _ Metrics) bool { return true }
 const entryOverhead = 128
 
 type entry struct {
-	item  Item
-	size  int64
-	ele   *list.Element
-	timer *time.Timer
+	observation uint64
+	item        Item
+	size        int64
+	ele         *list.Element
+	timer       *time.Timer
 }
 
 type shard struct {
@@ -144,11 +145,31 @@ type Config struct {
 }
 
 type InMemoryCache struct {
+	observer  PrefetchObserver
 	shards    []*shard
 	capacity  int
 	maxBytes  int64
 	admission AdmissionPolicy
 	onEvict   atomic.Pointer[func(string)]
+}
+
+// PrefetchObserver receives events under the shard lock. Implementations must
+// not call back into the cache. Zero is reserved for untracked stores.
+type PrefetchObserver interface {
+	Stored(route string, expires time.Time) uint64
+	Finish(id uint64, outcome string)
+}
+
+// SetPrefetchObserver is called once before serving requests.
+func (c *InMemoryCache) SetPrefetchObserver(observer PrefetchObserver) {
+	c.observer = observer
+}
+
+func (c *InMemoryCache) finish(e *entry, outcome string) {
+	if e.observation != 0 {
+		c.observer.Finish(e.observation, outcome)
+		e.observation = 0
+	}
 }
 
 func (c *InMemoryCache) SetEvictionCallback(callback func(string)) {
@@ -244,6 +265,15 @@ func (c *InMemoryCache) Get(ctx context.Context, key string) (Item, error) {
 }
 
 func (c *InMemoryCache) Lookup(_ context.Context, key string) (Item, bool, error) {
+	return c.lookup(key, false)
+}
+
+// LookupClient distinguishes a served read from background and purge probes.
+func (c *InMemoryCache) LookupClient(_ context.Context, key string) (Item, bool, error) {
+	return c.lookup(key, true)
+}
+
+func (c *InMemoryCache) lookup(key string, client bool) (Item, bool, error) {
 	s := c.shardFor(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,14 +284,26 @@ func (c *InMemoryCache) Lookup(_ context.Context, key string) (Item, bool, error
 	}
 	now := time.Now()
 	if at := e.item.removeAt(); !at.IsZero() && !now.Before(at) {
-		c.removeLocked(s, key)
+		c.removeLocked(s, key, "expired")
 		return Item{}, false, ErrNotFound
 	}
 	s.lru.MoveToFront(e.ele)
-	return copyItem(e.item), e.item.fresh(now), nil
+	fresh := e.item.fresh(now)
+	if client && fresh {
+		c.finish(e, "used")
+	}
+	return copyItem(e.item), fresh, nil
 }
 
 func (c *InMemoryCache) Set(_ context.Context, item Item, metrics Metrics) bool {
+	return c.set(item, metrics, "")
+}
+
+func (c *InMemoryCache) SetPrefetched(item Item, metrics Metrics, route string) bool {
+	return c.set(item, metrics, route)
+}
+
+func (c *InMemoryCache) set(item Item, metrics Metrics, route string) bool {
 	if item.Key == "" {
 		return false
 	}
@@ -294,6 +336,7 @@ func (c *InMemoryCache) Set(_ context.Context, item Item, metrics Metrics) bool 
 		stored.StoredAt = time.Now()
 	}
 	if existing != nil {
+		c.finish(existing, "unknown")
 		if existing.timer != nil {
 			existing.timer.Stop()
 		}
@@ -319,7 +362,10 @@ func (c *InMemoryCache) Set(_ context.Context, item Item, metrics Metrics) bool 
 		if k == item.Key {
 			break
 		}
-		c.removeLocked(s, k)
+		c.removeLocked(s, k, "evicted")
+	}
+	if route != "" && c.observer != nil {
+		s.items[item.Key].observation = c.observer.Stored(route, stored.ExpiresAt)
 	}
 	return true
 }
@@ -328,7 +374,7 @@ func (c *InMemoryCache) Delete(_ context.Context, key string) {
 	s := c.shardFor(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c.removeLocked(s, key)
+	c.removeLocked(s, key, "invalidated")
 }
 
 func (c *InMemoryCache) KeysForTag(_ context.Context, tag string) []string {
@@ -456,11 +502,12 @@ func (s *shard) untagLocked(key string, tags []string) {
 	}
 }
 
-func (c *InMemoryCache) removeLocked(s *shard, key string) {
+func (c *InMemoryCache) removeLocked(s *shard, key, outcome string) {
 	e, ok := s.items[key]
 	if !ok {
 		return
 	}
+	c.finish(e, outcome)
 	delete(s.items, key)
 	s.lru.Remove(e.ele)
 	s.bytes -= e.size
@@ -486,7 +533,7 @@ func (c *InMemoryCache) expirationTimer(s *shard, key string, at time.Time) *tim
 		defer s.mu.Unlock()
 		if e, ok := s.items[key]; ok {
 			if removeAt := e.item.removeAt(); !removeAt.IsZero() && !time.Now().Before(removeAt) {
-				c.removeLocked(s, key)
+				c.removeLocked(s, key, "expired")
 			}
 		}
 	})

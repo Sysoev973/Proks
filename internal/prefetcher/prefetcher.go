@@ -131,41 +131,45 @@ func (p *AsyncPrefetcher) Enabled() bool {
 }
 
 func (p *AsyncPrefetcher) Enqueue(ctx context.Context, key string, reason PrefetchReason) {
+	p.TryEnqueue(ctx, key, reason)
+}
+
+// TryEnqueue returns an empty reason for an accepted job.
+func (p *AsyncPrefetcher) TryEnqueue(ctx context.Context, key string, reason PrefetchReason) string {
 	if key == "" || !p.Enabled() {
-		return
+		return "skipped"
 	}
-	p.mu.RLock()
-	closed := p.closed
-	p.mu.RUnlock()
-	if closed {
+	// Serialize the nonblocking send with Stop closing jobs.
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
 		atomic.AddUint64(&p.stats.dropped, 1)
 		p.logf("prefetch dropped: service closed key=%s reason=%s", key, reason)
-		return
+		return "queue_dropped"
 	}
-	p.mu.Lock()
 	if _, exists := p.queued[key]; exists {
 		p.mu.Unlock()
-		return
+		return "queue_duplicate"
 	}
 	p.queued[key] = struct{}{}
-	p.mu.Unlock()
 
 	select {
 	case p.jobs <- job{key: key, reason: reason}:
+		p.mu.Unlock()
 		atomic.AddUint64(&p.stats.enqueued, 1)
+		return ""
 	case <-ctx.Done():
-		p.mu.Lock()
 		delete(p.queued, key)
 		p.mu.Unlock()
 		atomic.AddUint64(&p.stats.dropped, 1)
 		p.logf("prefetch dropped: context done key=%s reason=%s err=%v", key, reason, ctx.Err())
 	default:
-		p.mu.Lock()
 		delete(p.queued, key)
 		p.mu.Unlock()
 		atomic.AddUint64(&p.stats.dropped, 1)
 		p.logf("prefetch dropped: queue full key=%s reason=%s", key, reason)
 	}
+	return "queue_dropped"
 }
 
 func (p *AsyncPrefetcher) Stop() {
