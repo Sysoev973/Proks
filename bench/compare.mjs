@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-const conditions = ['scenario_version', 'sha', 'profile', 'seed', 'warmup_s', 'duration_s',
+export const conditions = ['scenario_version', 'sha', 'profile', 'seed', 'warmup_s', 'duration_s',
   'drain_s', 'books', 'rate', 'skew', 'think_ms', 'delay_ms', 'proxies', 'cache_max_ttl', 'limits'];
 
 function requireValue(ok, message) {
@@ -27,7 +27,7 @@ function latencies(run) {
   return values;
 }
 
-function measurements(run, paired) {
+export function measurements(run, paired) {
   const values = latencies(run);
   const n = count(run.requests, 'requests');
   requireValue(n > 0, 'zero requests');
