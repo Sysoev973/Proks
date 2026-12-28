@@ -38,6 +38,7 @@ services:
     environment:
       DB_DSN: "postgres://library_user:library_password@postgres:5432/library_db?sslmode=disable"
       LISTEN_ADDR: ":8081"
+      BENCH_DELAY_MS: "${BENCH_DELAY_MS:-0}"
       # PUT /books/{id} writes the purge to invalidation_outbox in the same
       # transaction; the relay publishes it to RabbitMQ and every replica
       # applies it from its own queue.

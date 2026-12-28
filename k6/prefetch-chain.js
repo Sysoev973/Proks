@@ -1,6 +1,6 @@
 // Цепочка «карточка книги -> авторы» для A/B-замера предзагрузки.
 //
-// Каждая итерация: GET /books/{id}, пауза THINK_MS, GET /books/{id}/authors
+// По умолчанию: GET /books/{id}, пауза THINK_MS, GET /books/{id}/authors
 // с Referer на карточку. Переход предсказуем, поэтому при PREFETCH_ENABLED=true
 // прокси успевает загрузить авторов, пока «пользователь думает».
 //
@@ -18,14 +18,16 @@
 //   BOOKS       размер keyspace, книги 1001..1000+BOOKS (migrations/bench_seed.sql)
 //   SKEW        перекос популярности, 1 = равномерно, больше = сильнее
 //   RATE        цепочек в секунду
-//   WARMUP, DURATION, THINK_MS, LABEL, RESULT_FILE
+//   WARMUP, DURATION, THINK_MS, LABEL, RESULT_FILE, PROFILE, SEED
+//   MODE, SHA, DELAY_MS — сведения о стенде, задержку задаёт сам upstream.
+import exec from 'k6/execution';
+import { inputPair } from './prefetch-input.mjs';
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Gauge, Rate } from 'k6/metrics';
 
 const PROXIES = (__ENV.PROXY_URLS || 'http://localhost:8080').split(',').map((s) => s.trim()).filter(Boolean);
 const METRICS = (__ENV.METRICS_URLS || PROXIES.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
-const FIRST_BOOK = 1001;
 const BOOKS = parseInt(__ENV.BOOKS || '2000', 10);
 const SKEW = parseFloat(__ENV.SKEW || '2');
 const RATE = parseInt(__ENV.RATE || '40', 10);
@@ -33,6 +35,18 @@ const WARMUP = __ENV.WARMUP || '30s';
 const DURATION = __ENV.DURATION || '2m';
 const THINK_MS = parseInt(__ENV.THINK_MS || '150', 10);
 const LABEL = __ENV.LABEL || '';
+const PROFILE = __ENV.PROFILE || 'predictable';
+const SEED = Number(__ENV.SEED || '1');
+const DELAY_MS = Number(__ENV.DELAY_MS || '0');
+const DRAIN_MS = 3000; // proxy_prefetch_executed_total flushes every 2s
+const GRACE_MS = THINK_MS + 3000;
+const SNAPSHOT_MS = 2000 * METRICS.length + 500;
+const snapshotAt = Math.round(seconds(WARMUP) * 1000) + GRACE_MS + DRAIN_MS;
+const planned = Math.ceil(seconds(DURATION) * RATE);
+if (!['predictable', 'random', 'switch'].includes(PROFILE)) throw new Error('invalid PROFILE');
+if (!Number.isInteger(SEED) || SEED < 0 || SEED > 0xffffffff) throw new Error('invalid SEED');
+if (![0, 50].includes(DELAY_MS)) throw new Error('invalid DELAY_MS');
+if (!(planned > 0 && snapshotAt > 0 && BOOKS > 0 && SKEW > 0)) throw new Error('invalid load parameters');
 
 const COUNTERS = {
   hits: 'proxy_cache_hits_total',
@@ -65,22 +79,28 @@ const load = {
 
 export const options = {
   scenarios: {
-    warmup: { ...load, duration: WARMUP, tags: { phase: 'warmup' } },
+    warmup: { ...load, duration: WARMUP, gracefulStop: `${GRACE_MS}ms`, tags: { phase: 'warmup' } },
     snapshot: {
       executor: 'shared-iterations',
       vus: 1,
       iterations: 1,
-      startTime: WARMUP,
+      startTime: `${snapshotAt}ms`,
+      maxDuration: `${SNAPSHOT_MS}ms`,
+      gracefulStop: '0s',
       exec: 'snapshot',
       tags: { phase: 'snapshot' },
     },
-    measure: { ...load, startTime: WARMUP, duration: DURATION, tags: { phase: 'measure' } },
+    measure: { ...load, startTime: `${snapshotAt + SNAPSHOT_MS}ms`, duration: DURATION, tags: { phase: 'measure' } },
   },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
   // Thresholds on tagged sub-metrics make k6 report them separately; only the
   // error rate is a real pass/fail condition.
   thresholds: {
     'http_req_failed{phase:measure}': ['rate<0.01'],
+    'http_reqs{phase:measure}': ['count>=0'],
+    'iterations{phase:measure}': ['count>=0'],
+    'dropped_iterations{scenario:measure}': ['count>=0'],
+    'dropped_iterations{scenario:warmup}': ['count>=0'],
     'http_req_duration{phase:measure}': ['p(99)>=0'],
     'http_req_duration{phase:measure,step:card}': ['p(99)>=0'],
     'http_req_duration{phase:measure,step:authors}': ['p(99)>=0'],
@@ -88,14 +108,6 @@ export const options = {
     'cache_hit{phase:measure,step:authors}': ['rate>=0'],
   },
 };
-
-function pickBook() {
-  return FIRST_BOOK + Math.floor(BOOKS * Math.pow(Math.random(), SKEW));
-}
-
-function pickProxy() {
-  return PROXIES[Math.floor(Math.random() * PROXIES.length)];
-}
 
 // STALE is a hit for the client: the response comes from memory at once and
 // is refreshed in the background (stale-while-revalidate).
@@ -105,15 +117,16 @@ function isHit(res) {
 }
 
 export function chain() {
-  const id = pickBook();
-  const card = http.get(`${pickProxy()}/books/${id}`, { tags: { step: 'card', name: 'card' } });
+  const pair = inputPair(PROFILE, SEED, exec.scenario.iterationInTest, planned,
+    BOOKS, SKEW, PROXIES.length, exec.scenario.name === 'warmup');
+  const card = http.get(`${PROXIES[pair.cardProxy]}/books/${pair.card}`, { tags: { step: 'card', name: 'card' } });
   check(card, { 'card 200': (r) => r.status === 200 });
   cacheHit.add(isHit(card), { step: 'card' });
 
   sleep(THINK_MS / 1000);
 
-  const authors = http.get(`${pickProxy()}/books/${id}/authors`, {
-    headers: { Referer: `/books/${id}` },
+  const authors = http.get(`${PROXIES[pair.authorsProxy]}/books/${pair.authors}/authors`, {
+    headers: { Referer: `/books/${pair.card}` },
     tags: { step: 'authors', name: 'authors' },
   });
   check(authors, { 'authors 200': (r) => r.status === 200 });
@@ -124,7 +137,7 @@ function scrapeCounters() {
   const totals = {};
   for (const name of Object.keys(COUNTERS)) totals[name] = 0;
   for (const proxy of METRICS) {
-    const res = http.get(`${proxy}/metrics`, { tags: { name: 'metrics' } });
+    const res = http.get(`${proxy}/metrics`, { timeout: '2s', tags: { name: 'metrics' } });
     if (res.status !== 200) throw new Error(`scrape ${proxy}/metrics: HTTP ${res.status}`);
     const values = {};
     for (const line of res.body.split('\n')) {
@@ -144,16 +157,16 @@ export function snapshot() {
 
 export function teardown() {
   // proxy_prefetch_executed_total is flushed by a 2s ticker in the proxy.
-  sleep(3);
+  sleep(DRAIN_MS / 1000);
   const totals = scrapeCounters();
   for (const name of Object.keys(COUNTERS)) endGauges[name].add(totals[name]);
 }
 
 function seconds(duration) {
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(duration);
-  if (!match) return NaN;
-  const factor = { ms: 0.001, s: 1, m: 60, h: 3600 }[match[2]];
-  return parseFloat(match[1]) * factor;
+  const parts = duration.match(/\d+(?:\.\d+)?(?:ms|s|m|h)/g);
+  if (!parts || parts.join('') !== duration) return NaN;
+  const factor = { ms: 0.001, s: 1, m: 60, h: 3600 };
+  return parts.reduce((sum, part) => sum + parseFloat(part) * factor[part.match(/[a-z]+$/)[0]], 0);
 }
 
 function metricValue(data, name, stat) {
@@ -184,7 +197,32 @@ export function handleSummary(data) {
   const window = seconds(DURATION);
   const latency = (tags, stat) => metricValue(data, `http_req_duration{${tags}}`, stat);
 
+  const requests = metricValue(data, 'http_reqs{phase:measure}', 'count') ?? 0;
+  const completed = metricValue(data, 'iterations{phase:measure}', 'count') ?? 0;
+  const dropped = metricValue(data, 'dropped_iterations{scenario:measure}', 'count') ?? 0;
+  const warmupDropped = metricValue(data, 'dropped_iterations{scenario:warmup}', 'count') ?? 0;
+  const totalDropped = metricValue(data, 'dropped_iterations', 'count') ?? dropped + warmupDropped;
+  const snapshotsOK = ['start', 'end'].every(point =>
+    Number.isFinite(metricValue(data, `srv_${point}_hits`, 'value')));
   const result = {
+    scenario_version: 1,
+    profile: PROFILE,
+    seed: SEED,
+    sha: __ENV.SHA || __ENV.GITHUB_SHA || null,
+    mode: __ENV.MODE || 'unknown',
+    delay_ms: DELAY_MS,
+    warmup_s: seconds(WARMUP),
+    drain_s: DRAIN_MS / 1000,
+    think_ms: THINK_MS,
+    skew: SKEW,
+    requests,
+    actual_rps: requests / window,
+    completed_iterations: completed,
+    dropped_iterations: dropped,
+    total_dropped_iterations: totalDropped,
+    warmup_dropped_iterations: warmupDropped,
+    incomplete: !snapshotsOK || totalDropped > 0 || completed < planned || requests < 2 * completed,
+    errors: metricValue(data, 'http_req_failed{phase:measure}', 'passes') ?? 0,
     label: LABEL,
     proxies: METRICS.length,
     books: BOOKS,
@@ -225,6 +263,7 @@ export function handleSummary(data) {
     `upstream ${fmtRps(s.upstream_rps)} rps (prefetch ${fmtRps(s.upstream_prefetch_rps)}, revalidate ${fmtRps(s.upstream_revalidate_rps)})`,
     `prefetch executed=${s.prefetch_executed} hits=${s.prefetch_hits} useless=${fmtPct(s.useless_prefetch_share === null ? undefined : s.useless_prefetch_share)}`,
     `failed requests  ${fmtPct(result.failed_rate)}`,
+    `requests         ${requests} (${fmtRps(result.actual_rps)} rps), errors=${result.errors}, dropped=${dropped}, warmup dropped=${warmupDropped}, incomplete=${result.incomplete}`,
     '',
   ].join('\n');
 
