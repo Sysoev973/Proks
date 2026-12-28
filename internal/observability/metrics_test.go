@@ -5,6 +5,26 @@ import (
 	"time"
 )
 
+func TestIdleUpstreamKindsAreExported(t *testing.T) {
+	families, err := NewMetrics().Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"client": true, "prefetch": true, "revalidate": true}
+	for _, family := range families {
+		if family.GetName() == "proxy_upstream_requests_total" {
+			for _, metric := range family.GetMetric() {
+				if metric.GetCounter().GetValue() == 0 {
+					delete(want, metric.GetLabel()[0].GetValue())
+				}
+			}
+		}
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing zero counters: %v", want)
+	}
+}
+
 func TestMetricsRecordsLifecycle(t *testing.T) {
 	m := NewMetrics()
 	m.RecordRequest("HIT", "LRU", 80*time.Millisecond)

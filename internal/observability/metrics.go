@@ -109,6 +109,10 @@ func NewMetrics() *Metrics {
 			Help: "Total requests sent upstream, labeled by kind (client, prefetch or revalidate).",
 		}, []string{"kind"}),
 	}
+	// Export idle kinds too, so a missing series is distinguishable from zero.
+	for _, kind := range []string{"client", "prefetch", "revalidate"} {
+		m.upstreamRequests.WithLabelValues(kind)
+	}
 	m.refreshAhead = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "proxy_cache_refresh_ahead_total",
 		Help: "Total background refreshes of hot entries started before they expired.",
