@@ -24,6 +24,7 @@ const (
 )
 
 type observation struct {
+	source   string
 	route    string
 	deadline time.Time
 	timeout  string
@@ -33,6 +34,7 @@ type observation struct {
 // No key or response is retained. A fresh token is allocated for every
 // admitted write, even if the upstream version and key are unchanged.
 type prefetchMetrics struct {
+	shadow   *shadowController
 	mu       sync.Mutex
 	next     uint64
 	stopped  bool
@@ -83,17 +85,18 @@ func (h *Handler) observationRoute(path string) string {
 	return "other"
 }
 
-func (m *prefetchMetrics) Stored(route string, expires time.Time) uint64 {
+func (m *prefetchMetrics) Stored(source, route string, expires time.Time) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stored.WithLabelValues(route).Inc()
 	if m.stopped || len(m.pending) >= m.limit {
 		m.outcomes.WithLabelValues(route, "unknown").Inc()
+		m.shadow.send(source, route, "unknown")
 		return 0
 	}
 	m.next++
 	id := m.next
-	o := observation{route: route, deadline: time.Now().Add(maxObservationAge), timeout: "unknown"}
+	o := observation{source: source, route: route, deadline: time.Now().Add(maxObservationAge), timeout: "unknown"}
 	if !expires.IsZero() && !expires.After(o.deadline) {
 		o.deadline, o.timeout = expires, "expired"
 	}
@@ -123,13 +126,17 @@ func (m *prefetchMetrics) finishLocked(id uint64, outcome string) {
 	}
 	m.waiting.WithLabelValues(o.route).Dec()
 	m.outcomes.WithLabelValues(o.route, outcome).Inc()
+	m.shadow.send(o.source, o.route, outcome)
 }
 
 func (m *prefetchMetrics) stop() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.stopped = true
 	for id := range m.pending {
 		m.finishLocked(id, "unknown")
+	}
+	m.mu.Unlock()
+	if m.shadow != nil {
+		m.shadow.stop()
 	}
 }

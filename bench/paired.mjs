@@ -7,8 +7,9 @@ import { report } from './compare.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const results = join(root, 'bench', 'results');
 const modes = {
-  off: { PREFETCH_ENABLED: 'false' },
-  on: { PREFETCH_ENABLED: 'true' },
+  off: { PREFETCH_ENABLED: 'false', PREFETCH_MODE: 'off' },
+  on: { PREFETCH_ENABLED: 'true', PREFETCH_MODE: 'on' },
+  adaptive: { PREFETCH_ENABLED: 'true', PREFETCH_MODE: 'adaptive' },
 };
 
 
@@ -44,7 +45,7 @@ export function experiment(raw, execute = executeNative, output = results, env =
   if (!['0', '50'].includes(delay)) throw new Error('invalid DELAY_MS');
   // Compose fixes the proxy image defaults for prefetch. Pin refresh and TTL
   // explicitly so local .env files cannot change them during the series.
-  const settings = { ...env, CACHE_MAX_TTL: env.CACHE_MAX_TTL || '20s',
+  const settings = { ...env, PREFETCH_SHADOW: 'false', PREFETCH_METRICS: 'true', CACHE_MAX_TTL: env.CACHE_MAX_TTL || '20s',
     CACHE_TTL: '5m', CACHE_REFRESH_RPS: '10', CACHE_REFRESH_AHEAD: '0',
     CACHE_REFRESH_MIN_HITS: '3', BENCH_DELAY_MS: delay };
   const proxy = 'http://127.0.0.1:8080';

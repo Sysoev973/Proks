@@ -84,6 +84,21 @@ test('runner resets each mode, alternates and preserves raw pairs', t => {
   assert.equal(data.summary.find(row => row.metric === 'authors.p95').median, -20);
 });
 
+test('three-mode runner pins each mode even with a conflicting environment', t => {
+  const actual = [];
+  function fake(command, args, settings) {
+    if (command === 'docker' && args.includes('--force-recreate')) {
+      actual.push(settings.PREFETCH_MODE);
+      assert.equal(settings.PREFETCH_SHADOW, 'false');
+      assert.equal(settings.PREFETCH_METRICS, 'true');
+    }
+    if (command === 'k6') assert.ok(args.includes('MODE=' + actual.at(-1)));
+  }
+  experiment(true, fake, directory(t), { RUNS: '2', MODES: 'off,on,adaptive',
+    PREFETCH_MODE: 'adaptive', PREFETCH_SHADOW: 'true', PREFETCH_METRICS: 'false' });
+  assert.deepEqual(actual, ['off', 'on', 'adaptive', 'adaptive', 'on', 'off']);
+});
+
 test('plan supports more modes, reports missing and unreadable files', t => {
   const dir = directory(t);
   mkdirSync(join(dir, 'p'));

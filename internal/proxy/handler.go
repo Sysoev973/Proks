@@ -66,6 +66,7 @@ type Handler struct {
 	eventStream       events.Stream
 	metrics           *observability.Metrics
 	observations      *prefetchMetrics
+	adaptive          *adaptiveGate
 	policy            CachePolicy
 	inflight          singleflight.Group
 	invalidations     *invalidationTracker
@@ -482,7 +483,7 @@ func (h *Handler) fetchAndStore(ctx context.Context, r *http.Request, key string
 		if h.observations != nil && upstreamKindFrom(ctx) == upstreamKindPrefetch {
 			route := h.observationRoute(r.URL.Path)
 			if c, ok := h.cache.(*cache.InMemoryCache); ok {
-				return c.SetPrefetched(item, metrics, route)
+				return c.SetPrefetchedFrom(item, metrics, prefetcher.SourceTemplate(ctx), route)
 			}
 			// A store without version lifecycle events cannot prove a useful read.
 			if !h.cache.Set(ctx, item, metrics) {
@@ -490,6 +491,7 @@ func (h *Handler) fetchAndStore(ctx context.Context, r *http.Request, key string
 			}
 			h.observations.stored.WithLabelValues(route).Inc()
 			h.observations.outcomes.WithLabelValues(route, "unknown").Inc()
+			h.observations.shadow.send(prefetcher.SourceTemplate(ctx), route, "unknown")
 			return true
 		}
 		return h.cache.Set(ctx, item, metrics)
@@ -820,12 +822,28 @@ func (h *Handler) maybePrefetchForRequest(ctx context.Context, r *http.Request, 
 	}
 	prefetchReq, prefetchKey, ok := h.prefetchTemplate(r, route)
 	if !ok {
+		if h.adaptive != nil {
+			h.adaptive.policy.Inc()
+		}
 		return
 	}
 	if _, err := h.cache.Get(cacheCtx, prefetchKey); err == nil {
+		if h.adaptive != nil {
+			h.adaptive.cached.Inc()
+		}
 		return
 	}
 	if h.cacheIsPolluted(prefetchKey) {
+		if h.adaptive != nil {
+			h.adaptive.polluted.Inc()
+		}
+		return
+	}
+	var source string
+	if h.observations != nil && h.observations.shadow != nil {
+		source = h.observationRoute(current)
+	}
+	if h.adaptive != nil && !h.adaptive.allow(templatePair{source, h.observationRoute(prefetchReq.URL.Path)}, time.Now()) {
 		return
 	}
 	h.rememberPrefetchRequest(prefetchKey, prefetchReq)
@@ -835,7 +853,7 @@ func (h *Handler) maybePrefetchForRequest(ctx context.Context, r *http.Request, 
 	// actually stored the item; marking at enqueue time would label ordinary
 	// HITs as PREFETCH.
 	if pf, ok := h.prefetcher.(*prefetcher.AsyncPrefetcher); ok && h.observations != nil {
-		if reason := pf.TryEnqueue(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov); reason != "" {
+		if reason := pf.TryEnqueueFrom(prefetchCtx, prefetchKey, prefetcher.ReasonMarkov, source); reason != "" {
 			h.observations.attempts.WithLabelValues(h.observationRoute(prefetchReq.URL.Path), reason).Inc()
 		}
 	} else {
