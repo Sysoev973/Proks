@@ -102,6 +102,13 @@ func main() {
 		log.Println("RABBITMQ_URL is not set; invalidations stay in invalidation_outbox until a relay with RABBITMQ_URL runs")
 	}
 	mux := newUpstreamHandler(db, notify)
+	switch os.Getenv("BENCH_DELAY_MS") {
+	case "", "0":
+	case "50":
+		mux = benchDelay(mux, 50*time.Millisecond)
+	default:
+		log.Fatal("BENCH_DELAY_MS must be 0 or 50")
+	}
 
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
@@ -109,6 +116,20 @@ func main() {
 	}
 	log.Println("Upstream listening on", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// Only the demo API simulates latency. Health checks and writes stay fast.
+func benchDelay(next http.Handler, delay time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/books/") {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // newUpstreamHandler builds the HTTP API. afterUpdate is called after a PUT
