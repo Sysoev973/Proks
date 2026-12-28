@@ -145,7 +145,12 @@ function scrapeCounters() {
       const cut = line.lastIndexOf(' ');
       values[line.slice(0, cut)] = parseFloat(line.slice(cut + 1));
     }
-    for (const [name, series] of Object.entries(COUNTERS)) totals[name] += values[series] || 0;
+    for (const [name, series] of Object.entries(COUNTERS)) {
+      if (__ENV.PAIR_ID && name.startsWith('upstream_') && !Number.isFinite(values[series])) {
+        throw new Error(`missing counter ${series}`);
+      }
+      totals[name] += values[series] || 0;
+    }
   }
   return totals;
 }
@@ -215,7 +220,6 @@ export function handleSummary(data) {
     drain_s: DRAIN_MS / 1000,
     think_ms: THINK_MS,
     skew: SKEW,
-    requests,
     actual_rps: requests / window,
     completed_iterations: completed,
     dropped_iterations: dropped,
@@ -252,6 +256,18 @@ export function handleSummary(data) {
     requests: metricValue(data, 'http_reqs{phase:measure}', 'count'),
   };
 
+  if (__ENV.PAIR_ID) {
+    result.pair_id = __ENV.PAIR_ID;
+    result.cache_max_ttl = __ENV.CACHE_MAX_TTL;
+    result.limits = JSON.parse(__ENV.BENCH_LIMITS);
+    for (const point of ['start', 'end']) {
+      const counters = {};
+      for (const kind of ['client', 'prefetch', 'revalidate']) {
+        counters[kind] = metricValue(data, `srv_${point}_upstream_${kind}`, 'value') ?? null;
+      }
+      result[`counter_${point}`] = counters;
+    }
+  }
   const l = result.latency_ms;
   const s = result.server;
   const text = [

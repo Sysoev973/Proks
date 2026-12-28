@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { compare } from './compare.mjs';
 import { promisify } from 'node:util';
 import { inputPair } from '../k6/prefetch-input.mjs';
 
@@ -32,7 +33,10 @@ test('real k6 repeats pairs, separates snapshots and keeps legacy JSON', async (
     const run = runs.get(name);
     if (route === 'metrics') {
       run.snapshots.push(run.requests);
-      res.end('proxy_cache_hits_total ' + run.requests + '\n');
+      res.end('proxy_cache_hits_total ' + run.requests + '\n' +
+        'proxy_upstream_requests_total{kind="client"} ' + run.requests + '\n' +
+        'proxy_upstream_requests_total{kind="prefetch"} 0\n' +
+        'proxy_upstream_requests_total{kind="revalidate"} 0\n');
       return;
     }
     run.requests++;
@@ -58,6 +62,7 @@ test('real k6 repeats pairs, separates snapshots and keeps legacy JSON', async (
       if (name !== 'legacy' || e.code !== 99) throw e;
     }
     const result = JSON.parse(await readFile(file));
+    state.result = result;
     if (name === 'overload') {
       assert.ok(result.dropped_iterations > 0, JSON.stringify(result));
       assert.equal(result.total_dropped_iterations, result.dropped_iterations + result.warmup_dropped_iterations);
@@ -75,12 +80,16 @@ test('real k6 repeats pairs, separates snapshots and keeps legacy JSON', async (
     assert.equal(result.profile, extra.PROFILE || 'predictable');
     return state.pairs.slice(5);
   }
-  const opts = { PROFILE: 'switch', SEED: 42 };
+  const opts = { PROFILE: 'switch', SEED: 42, PAIR_ID: 'test', SHA: 'fixture', CACHE_MAX_TTL: '20s',
+    BENCH_LIMITS: JSON.stringify({ prefetch_rps: 20, refresh_rps: 10, workers: 4 }) };
   const [a, b, legacy] = await Promise.all([
-    run('a', opts), run('b', opts), run('legacy', {}),
+    run('a', { ...opts, MODE: 'off' }), run('b', { ...opts, MODE: 'on' }), run('legacy', {}),
     run('overload', { RATE: 10, THINK_MS: 6000, DURATION: '6s' }),
   ]);
   assert.deepEqual(a, b);
+  const pair = compare('test', 'off', 'on', runs.get('a').result, runs.get('b').result, true);
+  assert.equal(pair.changes['load.total'].baseline, 1);
+  assert.equal(pair.changes['load.prefetch'].unit, 'calls/request');
   assert.deepEqual(a, [[1003, 1003], [1096, 1096], [2691, 2197], [1012, 1020],
     [2194, 2194], [1031, 1031]].map(pair => pair.map(id => '/books/' + id)));
   assert.ok(legacy.every(([x, y]) => x === y));
